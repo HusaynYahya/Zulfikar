@@ -78,22 +78,19 @@
       me: function () { return me; },
 
       async signUp(form) {
-        var res = await sb.auth.signUp({
-          email: form.email,
-          password: form.password,
-          options: {
-            // Read by the handle_new_user() trigger, which creates the profile
-            // and the boys' records — it works even before the email is confirmed.
-            data: { parent_name: form.parent_name, phone: form.phone, boys: form.boys },
-            emailRedirectTo: location.origin + location.pathname,
-          },
+        // No confirmation email: the register function creates the account
+        // already confirmed (the handle_new_user() trigger adds the profile and
+        // boys from this data), then we sign the family straight in.
+        var res = await sb.functions.invoke("register", {
+          body: { email: form.email, password: form.password, parent_name: form.parent_name, phone: form.phone, boys: form.boys },
         });
         if (res.error) {
-          if (/rate limit/i.test(res.error.message) || res.error.status === 429)
-            throw new Error("Lots of families are registering right now, so we couldn't send your confirmation email. Please wait a few minutes and try again. If it keeps happening, message us and we'll set up your account by hand.");
-          throw new Error(res.error.message);
+          var info = null;
+          try { info = await res.error.context.json(); } catch (e) { /* not JSON */ }
+          throw new Error((info && info.error) || "Couldn't register just now. Please try again in a minute.");
         }
-        if (!res.data.session) return { needsConfirmation: true };
+        var si = await sb.auth.signInWithPassword({ email: form.email, password: form.password });
+        if (si.error) throw new Error(si.error.message);
         await loadMe();
         return { needsConfirmation: false };
       },
