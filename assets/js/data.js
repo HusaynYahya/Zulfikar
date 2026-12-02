@@ -172,7 +172,7 @@
       try { db = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { db = null; }
       if (!db || !db.tables) { db = seed(); save(); }
       // demo data saved by an older version may lack newer tables
-      ["rsvps", "bookings", "attendance_reviews", "notices"].forEach(function (t) { db.tables[t] = db.tables[t] || []; });
+      ["rsvps", "bookings", "expenses", "attendance_reviews", "notices"].forEach(function (t) { db.tables[t] = db.tables[t] || []; });
       db.tables.sessions.forEach(function (s) {
         if (s.register_taken === undefined) s.register_taken = s.date < isoDate(new Date());
         s.timetable = s.timetable || [];

@@ -642,3 +642,5 @@ body.has-nav .foot { padding-bottom: 7rem; }
 .admin-fin .num { text-align: right; }
 .admin-fin__total td { font-weight: 700; color: var(--ink); }
 .admin-fin tr.is-current td { color: var(--accent); }
+
+.bad-ink { color: var(--bad); }
