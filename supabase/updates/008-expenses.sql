@@ -12,3 +12,6 @@ create table if not exists public.expenses (
 alter table public.expenses enable row level security;
 drop policy if exists "coach expenses" on public.expenses;
 create policy "coach expenses" on public.expenses for all using (is_coach()) with check (is_coach());
+
+-- money in from anywhere other than tickets (e.g. the AHY subsidy) lives here too
+alter table public.expenses add column if not exists kind text not null default 'expense' check (kind in ('expense', 'income'));

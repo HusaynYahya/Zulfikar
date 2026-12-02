@@ -2342,9 +2342,13 @@
   async function coachAdmin(params) {
     var d = await load(["students", "profiles", "sessions", "attendance", "rsvps", "bookings", "expenses"]);
     var boys = sortBoys(d.students), parents = byId(d.profiles);
-    var ex = d.expenses || [];
-    var spentOn = function (dt) { return ex.filter(function (e) { return e.session_date === dt; }).reduce(function (n, e) { return n + e.amount_pence; }, 0); };
+    // the money ledger: spending, plus income from anywhere other than tickets (e.g. the AHY subsidy)
+    var ledger = d.expenses || [];
+    var ex = ledger.filter(function (e) { return e.kind !== "income"; }), inc = ledger.filter(function (e) { return e.kind === "income"; });
+    var sumOn = function (rows, dt) { return rows.filter(function (e) { return e.session_date === dt; }).reduce(function (n, e) { return n + e.amount_pence; }, 0); };
+    var spentOn = function (dt) { return sumOn(ex, dt); }, incomeOn = function (dt) { return sumOn(inc, dt); };
     var spentTotal = ex.reduce(function (n, e) { return n + e.amount_pence; }, 0);
+    var incomeTotal = inc.reduce(function (n, e) { return n + e.amount_pence; }, 0);
     var dates = (P.dates || []).map(function (x) { return x.date; }).sort();
     var next = upcomingDates(1)[0];
     var date = dates.indexOf(params.date) !== -1 ? params.date : next ? next.date : dates[dates.length - 1];
@@ -2374,7 +2378,7 @@
         if (came) a++;
         if (pd) { p++; rev += pd.booking_type === "block" ? BLOCK / 4 : SINGLE; }
       });
-      return { confirmed: c, attended: a, paid: p, taken: taken, revenue: rev };
+      return { confirmed: c, attended: a, paid: p, taken: taken, revenue: rev + incomeOn(dt) };
     }
 
     // one row per boy for the chosen session
@@ -2393,7 +2397,8 @@
     var st = stat(date);
     var list = function (tag) { return rows.filter(function (x) { return x.tags.indexOf(tag) !== -1; }); };
     var yes = function (v, okText, noText) { return v === true ? badge(okText || "Yes", "ok") : v === false ? badge(noText || "No", "mute") : '<span class="muted">—</span>'; };
-    var totalPence = rows.reduce(function (n, x) { return n + x.t.pence; }, 0);
+    var totalPence = rows.reduce(function (n, x) { return n + x.t.pence; }, 0);   // tickets only
+    var takenTotal = totalPence + incomeTotal, balance = takenTotal - spentTotal;
     var nBlock = rows.reduce(function (n, x) { return n + x.t.nBlock; }, 0), nSingle = rows.reduce(function (n, x) { return n + x.t.nSingle; }, 0);
     var owed = list("came-unpaid").length * SINGLE;
 
@@ -2416,8 +2421,8 @@
         '<div class="card stat"><div class="stat__num">' + st.paid + '</div><div class="stat__label">Paid for this session</div></div>' +
         '<div class="card stat"><div class="stat__num">' + money(st.revenue) + '</div><div class="stat__label">This session\'s income</div></div>' +
         '<div class="card stat"><div class="stat__num">' + money(spentOn(date)) + '</div><div class="stat__label">This session\'s spending</div></div>' +
-        '<div class="card stat"><div class="stat__num">' + money(totalPence) + '</div><div class="stat__label">Total taken</div></div>' +
-        '<div class="card stat"><div class="stat__num' + (totalPence - spentTotal < 0 ? " bad-ink" : " ok-ink") + '">' + signedMoney(totalPence - spentTotal) + '</div><div class="stat__label">Overall balance</div></div>' +
+        '<div class="card stat"><div class="stat__num">' + money(takenTotal) + '</div><div class="stat__label">Total taken</div></div>' +
+        '<div class="card stat"><div class="stat__num' + (balance < 0 ? " bad-ink" : " ok-ink") + '">' + signedMoney(balance) + '</div><div class="stat__label">Overall balance</div></div>' +
       "</div>" +
       '<h2 class="section-title">Needs attention · ' + esc(fmtDate(date, true)) + "</h2>" +
       '<div class="grid grid-2 admin-gaps">' +
@@ -2451,10 +2456,11 @@
         '<div class="card"><h2>Finance</h2><table class="admin-fin"><tbody>' +
           "<tr><td>4-week blocks</td><td>" + nBlock + " × " + money(BLOCK) + '</td><td class="num">' + money(nBlock * BLOCK) + "</td></tr>" +
           "<tr><td>Single sessions</td><td>" + nSingle + " × " + money(SINGLE) + '</td><td class="num">' + money(nSingle * SINGLE) + "</td></tr>" +
-          '<tr class="admin-fin__total"><td>Total taken</td><td></td><td class="num">' + money(totalPence) + "</td></tr>" +
-          spendByCategory() +
+          byCategory(inc, "") +
+          '<tr class="admin-fin__total"><td>Total taken</td><td></td><td class="num">' + money(takenTotal) + "</td></tr>" +
+          byCategory(ex, "Spent: ") +
           '<tr class="admin-fin__total"><td>Total spent</td><td></td><td class="num">' + money(spentTotal) + "</td></tr>" +
-          '<tr class="admin-fin__total"><td>Balance</td><td></td><td class="num' + (totalPence - spentTotal < 0 ? " bad-ink" : " ok-ink") + '">' + signedMoney(totalPence - spentTotal) + "</td></tr>" +
+          '<tr class="admin-fin__total"><td>Balance</td><td></td><td class="num' + (balance < 0 ? " bad-ink" : " ok-ink") + '">' + signedMoney(balance) + "</td></tr>" +
           (owed ? '<tr><td>Came without paying (' + esc(fmtDate(date)) + ")</td><td>" + list("came-unpaid").length + " × " + money(SINGLE) + '</td><td class="num warn-ink">' + money(owed) + "</td></tr>" : "") +
         "</tbody></table>" +
         '<p class="small muted" style="margin:.6rem 0 0">From payments recorded on the portal (Hujjat booking sheet). Boys who paid but haven\'t registered on the portal aren\'t counted. Session income counts a block as ' + money(BLOCK / 4) + " a session.</p></div>" +
@@ -2465,35 +2471,39 @@
           }).join("") +
         "</tbody></table></div></div>" +
       "</div>" +
-      '<div class="card" style="margin-top:1rem"><div class="row row--between"><h2 style="margin:0">Spending</h2><span class="small muted">' + ex.length + " item" + (ex.length === 1 ? "" : "s") + " · " + money(spentTotal) + "</span></div>" +
-        (ex.length ? '<div class="table-wrap" style="margin-top:.6rem"><table class="admin-fin"><thead><tr><th>Session</th><th>Category</th><th>What</th><th class="num">Amount</th><th></th></tr></thead><tbody>' +
-          ex.slice().sort(function (a, b) { return (a.session_date || "") < (b.session_date || "") ? -1 : 1; }).map(function (e) {
-            return "<tr><td>" + esc(e.session_date ? fmtDate(e.session_date) : "General") + "</td><td>" + esc(e.category) + "</td><td>" + esc(e.description) + '</td><td class="num">' + money(e.amount_pence) + "</td>" +
+      '<div class="card" style="margin-top:1rem"><div class="row row--between"><h2 style="margin:0">Money in and out</h2><span class="small muted">In ' + money(incomeTotal) + " · out " + money(spentTotal) + " (not counting tickets)</span></div>" +
+        (ledger.length ? '<div class="table-wrap" style="margin-top:.6rem"><table class="admin-fin"><thead><tr><th>Session</th><th>Category</th><th>What</th><th class="num">Amount</th><th></th></tr></thead><tbody>' +
+          ledger.slice().sort(function (a, b) { return (a.session_date || "") < (b.session_date || "") ? -1 : 1; }).map(function (e) {
+            var isIn = e.kind === "income";
+            return "<tr><td>" + esc(e.session_date ? fmtDate(e.session_date) : "General") + "</td><td>" + esc(e.category) + "</td><td>" + esc(e.description) + '</td><td class="num ' + (isIn ? "ok-ink" : "") + '">' + (isIn ? "+" : "−") + money(e.amount_pence) + "</td>" +
               '<td class="num"><button class="linklike small" type="button" data-action="expense-remove" data-id="' + esc(e.id) + '" data-what="' + esc(e.description) + '">Remove</button></td></tr>';
           }).join("") + "</tbody></table></div>" : '<p class="small muted">Nothing recorded yet.</p>') +
-        '<form class="form" id="expense-form" style="margin-top:1rem"><p class="label" style="margin:0">Add spending</p><div class="cols-2">' +
+        '<form class="form" id="expense-form" style="margin-top:1rem"><p class="label" style="margin:0">Add an entry</p><div class="cols-2">' +
+          '<label class="field"><span>Type</span><select name="kind"><option value="expense">Money out (spending)</option><option value="income">Money in (subsidy, donation…)</option></select></label>' +
           '<label class="field"><span>Session</span><select name="session_date"><option value="">General (not one session)</option>' +
             dates.map(function (dt) { return '<option value="' + dt + '"' + (dt === date ? " selected" : "") + ">" + esc(fmtDate(dt)) + "</option>"; }).join("") + "</select></label>" +
-          '<label class="field"><span>Category</span><select name="category">' + ["Food", "Transport", "Hadiya", "Equipment", "Venue", "Other"].map(function (c) { return "<option>" + c + "</option>"; }).join("") + "</select></label>" +
+          '<label class="field"><span>Category</span><select name="category">' + ["Food", "Transport", "Hadiya", "Equipment", "Venue", "Subsidy", "Donation", "Other"].map(function (c) { return "<option>" + c + "</option>"; }).join("") + "</select></label>" +
           '<label class="field"><span>What</span><input type="text" name="description" required maxlength="120" placeholder="e.g. Van hire"></label>' +
           '<label class="field"><span>Amount (£)</span><input type="number" name="amount" min="0.01" step="0.01" required></label>' +
         '</div><div><button class="btn btn--primary" type="submit">Add</button></div><p class="form-status" aria-live="polite"></p></form>' +
       "</div>";
 
-    function spendByCategory() {
-      var cats = {};
-      ex.forEach(function (e) { cats[e.category] = (cats[e.category] || 0) + e.amount_pence; });
-      return Object.keys(cats).sort().map(function (c) { return '<tr><td>Spent: ' + esc(c) + '</td><td></td><td class="num">−' + money(cats[c]) + "</td></tr>"; }).join("");
+    function byCategory(rows, prefix) {
+      var cats = {}, n = {};
+      rows.forEach(function (e) { cats[e.category] = (cats[e.category] || 0) + e.amount_pence; n[e.category] = (n[e.category] || 0) + 1; });
+      return Object.keys(cats).sort().map(function (c) {
+        return "<tr><td>" + esc(prefix + c) + "</td><td>" + (prefix ? "" : n[c] + (n[c] === 1 ? " payment" : " payments")) + '</td><td class="num">' + (prefix ? "−" : "") + money(cats[c]) + "</td></tr>";
+      }).join("");
     }
     onSubmit(document.getElementById("expense-form"), async function (f) {
       var pence = Math.round(parseFloat(f.amount) * 100);
       if (!(pence > 0)) throw new Error("Enter an amount.");
-      await D.insert("expenses", { session_date: f.session_date || null, category: f.category, description: f.description.trim(), amount_pence: pence });
+      await D.insert("expenses", { session_date: f.session_date || null, kind: f.kind === "income" ? "income" : "expense", category: f.category, description: f.description.trim(), amount_pence: pence });
       toast(money(pence) + " added.");
       render();
     });
     actions["expense-remove"] = async function (el) {
-      if (!confirm("Remove \"" + el.getAttribute("data-what") + "\" from spending?")) return;
+      if (!confirm("Remove \"" + el.getAttribute("data-what") + "\"?")) return;
       await D.remove("expenses", el.getAttribute("data-id"));
       toast("Removed.");
       render();
