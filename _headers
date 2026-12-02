@@ -1,0 +1,6 @@
+# Cloudflare Pages: always fetch the latest page, so updates show straight away.
+# (Scripts and styles are versioned with ?v=N in index.html, so they can be cached.)
+/
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache
