@@ -369,6 +369,10 @@
     }
     return out;
   }
+  function latestSessionDate() {
+    var today = todayISO(), past = (P.dates || []).map(function (x) { return x.date; }).filter(function (dt) { return dt <= today; }).sort();
+    return past.length ? past[past.length - 1] : today;
+  }
   function planFor(date, sessions) {
     return sessions.find(function (s) { return s.date === date; }) || null;
   }
@@ -1839,6 +1843,12 @@
     var next = upcomingDates(1)[0];
     var nextPlan = next ? planFor(next.date, d.sessions) : null;
     var flagged = [];   // parents no longer confirm the register, so nothing can be flagged
+    // programme sessions that have happened but have no register yet
+    var regTodo = (P.dates || []).map(function (x) { return x.date; }).filter(function (dt) {
+      if (dt >= todayISO()) return false;
+      var se = d.sessions.find(function (x) { return x.date === dt; });
+      return !se || !(se.register_taken || d.attendance.some(function (a) { return a.session_id === se.id; }));
+    });
     var owing = d.students.map(function (b) { return payStatus(b.id, month, d); }).filter(function (s) { return s.owed > 0; });
     var toReview = d.submissions.filter(function (s) { return s.status === "submitted"; });
     var cutoff = new Date(Date.now() - 30 * 864e5).toISOString();
@@ -1865,14 +1875,18 @@
               replySummary(next.date, d, sortBoys(d.students)) +
               '<div class="row" style="margin-top:.8rem">' + (nextPlan
                 ? '<a class="btn btn--sm" href="#/sessions?edit=' + esc(nextPlan.id) + '">Edit the plan</a>'
-                : '<a class="btn btn--primary btn--sm" href="#/sessions?new=1&date=' + esc(next.date) + '">Plan this session</a>') + "</div>" +
+                : '<a class="btn btn--primary btn--sm" href="#/sessions?new=1&date=' + esc(next.date) + '">Plan this session</a>') +
+                (next.today ? '<a class="btn btn--primary btn--sm" href="#/sessions?register=' + esc(next.date) + '">' + icon("check") + "Take tonight's register</a>" : "") + "</div>" +
             "</div>"
           : "") +
           (drafts.length ? '<div class="card"><h2>Unpublished recaps</h2>' + drafts.map(function (s) {
             return '<p class="small" style="margin:.2rem 0"><a href="#/sessions?edit=' + esc(s.id) + '">' + esc(fmtDate(s.date) + " — " + s.title) + "</a></p>";
           }).join("") + "</div>" : "") +
-          '<div class="card"><h2>Needs your attention</h2>' + (flagged.length || toReview.length
-            ? flagged.map(function (r) {
+          '<div class="card"><h2>Needs your attention</h2>' + (flagged.length || toReview.length || regTodo.length
+            ? regTodo.map(function (dt) {
+                return '<p class="small" style="margin:.2rem 0">' + badge("Register not taken", "warn") + ' <a href="#/sessions?register=' + esc(dt) + '">' + esc(fmtDate(dt, true)) + "</a></p>";
+              }).join("") +
+              flagged.map(function (r) {
                 var s = sessions[r.session_id];
                 return '<p class="small" style="margin:.2rem 0">' + badge("Register flagged", "bad") + ' <a href="#/sessions?open=' + esc(r.session_id) + '">' +
                   esc(fullName(students[r.student_id])) + "</a> — " + esc(s ? fmtDate(s.date) : "") + "</p>";
@@ -1949,6 +1963,58 @@
           return '<p class="label reg-group">' + esc(g[0]) + " (" + g[1].length + ")</p>" + '<div class="reg-grid">' + g[1].map(tile).join("") + "</div>";
         }).join("");
     }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(params.register || "")) return registerPage(params.register);
+
+    // One screen just for the register: tiles, then one button to confirm it.
+    function registerPage(date) {
+      var se = d.sessions.find(function (x) { return x.date === date; }) || null;
+      var taken = !!se && (se.register_taken || d.attendance.some(function (a) { return a.session_id === se.id; }));
+      var pres = {};
+      if (taken) d.attendance.forEach(function (a) { if (a.session_id === se.id && a.present) pres[a.student_id] = true; });
+      else boys.forEach(function (b) { var r = rsvpOf(b, date, d); if (r && r.going) pres[b.id] = true; });
+      var n = Object.keys(pres).length;
+      $main.innerHTML =
+        '<div class="page-head"><div><h1>Register</h1><p class="sub">' + esc(fmtDate(date, true)) + (se && se.title ? " · " + esc(se.title) : "") + "</p></div>" +
+          '<div class="row"><a class="btn btn--ghost" href="#/sessions">Back to sessions</a></div></div>' +
+        '<p class="small soft">' + (taken
+          ? badge("Register taken", "ok") + " Change anything below, then confirm again."
+          : "Everyone who said they were coming is already ticked. Tap a name to change it, then confirm.") + "</p>" +
+        '<form class="card card--accent form" id="register-form">' +
+          (boys.length ? registerTiles(date, pres) : '<p class="muted">No boys registered yet.</p>') +
+          '<div class="reg-confirm"><button class="btn btn--primary reg-confirm__btn" type="submit">' + icon("check") +
+            'Confirm register · <span id="reg-confirm-n">' + n + "</span> present</button></div>" +
+          '<p class="form-status" aria-live="polite"></p>' +
+        "</form>";
+      var refresh = function () {
+        var all = $main.querySelectorAll('[name="present"]'), on = 0;
+        all.forEach(function (c) { c.closest(".reg-tile").classList.toggle("is-on", c.checked); if (c.checked) on++; });
+        document.getElementById("reg-count").textContent = on + " of " + all.length + " present";
+        document.getElementById("reg-confirm-n").textContent = on;
+      };
+      actions["tick-all"] = function () { $main.querySelectorAll('[name="present"]').forEach(function (c) { c.checked = true; }); refresh(); };
+      actions["tick-none"] = function () { $main.querySelectorAll('[name="present"]').forEach(function (c) { c.checked = false; }); refresh(); };
+      $main.querySelectorAll('[name="present"]').forEach(function (c) { c.addEventListener("change", refresh); });
+      var q = document.getElementById("reg-search");
+      if (q) q.addEventListener("input", function () {
+        var v = q.value.trim().toLowerCase();
+        $main.querySelectorAll(".reg-tile").forEach(function (t) { t.hidden = !!v && t.getAttribute("data-name").indexOf(v) === -1; });
+      });
+      onSubmit(document.getElementById("register-form"), async function (f) {
+        var ticked = f.present || [];
+        var saved = se ? await D.update("sessions", se.id, { register_taken: true })
+          : await D.insert("sessions", { created_by: state.me.user.id, date: date, location: (P.locations || [])[0] || "", title: P.initiative || "Session",
+              pillars: [], takeaways: [], recap: null, timetable: P.defaultTimetable || [], bring: P.defaultBring || [], register_taken: true, published: true });
+        var had = {};
+        if (se) d.attendance.forEach(function (a) { if (a.session_id === se.id) had[a.student_id] = true; });
+        var rows = boys.filter(function (b) { return ticked.indexOf(b.id) !== -1 || had[b.id]; }).map(function (b) {
+          return { session_id: saved.id, student_id: b.id, present: ticked.indexOf(b.id) !== -1 };
+        });
+        if (rows.length) await D.upsertMany("attendance", rows, "session_id,student_id");
+        toast("Register confirmed: " + ticked.length + " present.");
+        go("#/sessions");
+      });
+    }
+
     var editor = !showEditor ? "" :
       '<form class="card card--accent form" id="session-form" style="margin-bottom:1.5rem">' +
         "<h2>" + (editing ? "Edit session" : s.date > todayISO() ? "Plan a session" : "New session") + "</h2>" +
@@ -2051,7 +2117,9 @@
             : ((x.timetable || []).length ? '<details class="disclose" style="margin-top:.6rem"><summary>Timetable and kit list</summary><div class="plan-grid">' +
                 "<div>" + timetableHtml(x.timetable) + "</div><div><ul class=\"takeaways small\">" + (x.bring || []).map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ul></div></div></details>" : "") +
               '<div style="margin-top:.6rem">' + replySummary(x.date, d, boys) + "</div>") +
-          '<div class="row" style="margin-top:.8rem"><a class="btn btn--sm" href="#/sessions?edit=' + esc(x.id) + '">' + (past ? "Edit recap and register" : "Edit plan") + "</a>" +
+          '<div class="row" style="margin-top:.8rem">' +
+            (past || x.date === todayISO() ? '<a class="btn btn--sm' + (x.register_taken ? "" : " btn--primary") + '" href="#/sessions?register=' + esc(x.date) + '">' + icon("check") + (x.register_taken ? "Change register" : "Take register") + "</a>" : "") +
+            '<a class="btn btn--sm" href="#/sessions?edit=' + esc(x.id) + '">' + (past ? "Edit recap" : "Edit plan") + "</a>" +
             '<button class="btn btn--sm btn--danger" type="button" data-action="delete-session" data-id="' + esc(x.id) + '">Delete</button></div>' +
         "</article>"
       );
@@ -2069,7 +2137,7 @@
         '<div class="row row--between"><div class="card__meta" style="margin:0"><span>' + esc(fmtDate(dt, true)) + "</span></div>" + badge("Not saved yet", "warn") + "</div>" +
         '<h3 style="margin:.5rem 0">' + esc(P.initiative || "Session") + "</h3>" +
         '<p class="small" style="margin:.4rem 0 0">' + badge("Register not taken", "warn") + "</p>" +
-        '<div class="row" style="margin-top:.8rem"><a class="btn btn--sm btn--primary" href="#/sessions?new=1&date=' + esc(dt) + '">Take the register and write it up</a></div>' +
+        '<div class="row" style="margin-top:.8rem"><a class="btn btn--sm btn--primary" href="#/sessions?register=' + esc(dt) + '">' + icon("check") + 'Take register</a></div>' +
       "</article>";
     }
     var pastItems = past.map(function (x) { return { date: x.date, html: sessionCard(x) }; })
@@ -2079,7 +2147,7 @@
     $main.innerHTML =
       '<div class="page-head"><div><h1>Sessions</h1><p class="sub">Plan each evening, then write it up and take the register.</p></div>' +
         (showEditor ? "" : '<div class="row"><a class="btn btn--primary" href="' + planHref + '">' + icon("plus") + "Plan next session</a>" +
-          '<a class="btn" href="#/sessions?new=1">' + icon("plus") + "Tonight's register</a></div>") + "</div>" +
+          '<a class="btn" href="#/sessions?register=' + latestSessionDate() + '">' + icon("check") + "Take register</a></div>") + "</div>" +
       (showHwEditor ? hwEditor : editor) +
       (upcoming.length ? '<h2 class="section-title" style="margin-top:0">Coming up</h2><div class="stack">' + upcoming.map(sessionCard).join("") + "</div>" : "") +
       '<h2 class="section-title">Past sessions</h2>' +

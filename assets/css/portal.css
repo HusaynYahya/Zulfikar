@@ -644,3 +644,11 @@ body.has-nav .foot { padding-bottom: 7rem; }
 .admin-fin tr.is-current td { color: var(--accent); }
 
 .bad-ink { color: var(--bad); }
+
+/* register page: the confirm button stays in reach while scrolling */
+.reg-confirm { position: sticky; bottom: .75rem; z-index: 5; margin-top: 1rem; display: flex; }
+.reg-confirm__btn { flex: 1; justify-content: center; padding: .95rem 1.2rem; font-size: 1.05rem; box-shadow: 0 10px 30px rgba(0, 0, 0, .45); }
+@media (max-width: 820px) {
+  .reg-confirm { bottom: calc(6rem + env(safe-area-inset-bottom)); }   /* clear the bottom menu */
+  .reg-search { flex: 1; max-width: none; }
+}
