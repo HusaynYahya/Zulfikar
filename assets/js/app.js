@@ -222,6 +222,7 @@
     feedback: { scene: "meadow",    mood: "dusk" },
     payments: { scene: "coast",     mood: "day" },
     members:  { scene: "hills",     mood: "day" },
+    admin:    { scene: "hills",     mood: "dusk" },
     account:  { scene: "river",     mood: "night" },
   };
   function setScene(key) {
@@ -865,6 +866,7 @@
     { path: "sessions", label: "Sessions", icon: "calendar" },
     { path: "feedback", label: "Feedback", icon: "chat" },
     { path: "members", label: "Members", icon: "users" },
+    { path: "admin", label: "Admin", icon: "coins" },
     { path: "account", label: "Account", icon: "user" },
   ];
 
@@ -1923,6 +1925,29 @@
     var nextPlan = next ? planFor(next.date, d.sessions) : null;
     var planHref = nextPlan ? "#/sessions?edit=" + nextPlan.id : next ? "#/sessions?new=1&date=" + next.date : "#/sessions?new=1";
 
+    // the register: one big tile per boy, grouped by what his parents said
+    function registerTiles(date, present) {
+      var groups = [["Said coming", []], ["No reply", []], ["Said not coming", []]];
+      boys.forEach(function (b) { var r = rsvpOf(b, date, d); groups[!r ? 1 : r.going ? 0 : 2][1].push({ b: b, r: r }); });
+      var tile = function (x) {
+        var b = x.b, paid = paidFor(b, date, d);
+        return '<label class="reg-tile' + (present[b.id] ? " is-on" : "") + '" data-name="' + esc(fullName(b).toLowerCase()) + '">' +
+          '<input type="checkbox" name="present" data-multi value="' + esc(b.id) + '"' + (present[b.id] ? " checked" : "") + ">" +
+          '<span class="reg-tile__tick" aria-hidden="true">' + icon("check") + "</span>" +
+          '<span class="reg-tile__name">' + esc(fullName(b)) + "</span>" +
+          '<span class="reg-tile__meta">Y' + esc(b.year_group) + (d.bookings ? (paid ? ' · <span class="ok-ink">paid</span>' : ' · <span class="warn-ink">not paid</span>') : "") +
+            (x.r && !x.r.going && x.r.reason ? " · " + esc(x.r.reason) : "") + "</span>" +
+        "</label>";
+      };
+      return '<div class="reg-bar">' +
+          '<strong class="reg-count" id="reg-count">' + Object.keys(present).length + " of " + boys.length + " present</strong>" +
+          '<input type="search" class="reg-search" id="reg-search" placeholder="Find a boy…" aria-label="Find a boy">' +
+          '<button type="button" class="btn btn--sm" data-action="tick-all">Tick all</button><button type="button" class="btn btn--ghost btn--sm" data-action="tick-none">Clear</button>' +
+        "</div>" +
+        groups.filter(function (g) { return g[1].length; }).map(function (g) {
+          return '<p class="label reg-group">' + esc(g[0]) + " (" + g[1].length + ")</p>" + '<div class="reg-grid">' + g[1].map(tile).join("") + "</div>";
+        }).join("");
+    }
     var editor = !showEditor ? "" :
       '<form class="card card--accent form" id="session-form" style="margin-bottom:1.5rem">' +
         "<h2>" + (editing ? "Edit session" : s.date > todayISO() ? "Plan a session" : "New session") + "</h2>" +
@@ -1941,14 +1966,8 @@
         "</fieldset>" +
         '<label class="field"><span>What we did (the recap, after the session)</span><textarea name="recap" rows="6" placeholder="A few sentences parents and boys can read afterwards.">' + esc(s.recap) + "</textarea></label>" +
         '<label class="field"><span>Key takeaways</span><textarea name="takeaways" rows="3" placeholder="One per line">' + esc((s.takeaways || []).join("\n")) + "</textarea></label>" +
-        "<fieldset><legend>Register</legend>" +
-          (boys.length ? '<div class="row"><button type="button" class="btn btn--sm" data-action="tick-all">Tick all</button><button type="button" class="btn btn--ghost btn--sm" data-action="tick-none">Clear</button></div>' +
-            '<div class="checks">' + boys.map(function (b) {
-              var r = rsvpOf(b, s.date, d);
-              return '<label class="check"><input type="checkbox" name="present" data-multi value="' + esc(b.id) + '"' + (present[b.id] ? " checked" : "") + "> " + esc(fullName(b)) +
-                ' <span class="muted small">Y' + esc(b.year_group) + (r ? (r.going ? " · said coming" : " · said not coming" + (r.reason ? ": " + esc(r.reason) : "")) : "") + "</span></label>";
-            }).join("") + "</div>"
-            : '<p class="muted small">No boys registered yet.</p>') +
+        "<fieldset id=\"reg-fieldset\"><legend>Register</legend>" +
+          (boys.length ? registerTiles(s.date, present) : '<p class="muted small">No boys registered yet.</p>') +
           '<label class="check"><input type="checkbox" name="register_taken"' + (s.register_taken ? " checked" : "") + "> I've taken the register.</label>" +
         "</fieldset>" +
         '<label class="check"><input type="checkbox" name="published"' + (s.published ? " checked" : "") + "> Show to families (hidden sessions are only visible to coaches)</label>" +
@@ -2065,9 +2084,23 @@
       '<h2 class="section-title">Past sessions</h2>' +
       (pastItems.length ? '<div class="stack">' + pastItems.map(function (x) { return x.html; }).join("") + "</div>" : '<div class="empty">No sessions yet.</div>');
     bindResolveForms("#/sessions");
+    // for a session that has already happened, the register is what the coach came for: put it first
+    var regFs = document.getElementById("reg-fieldset"), sForm = document.getElementById("session-form");
+    if (regFs && sForm && s.date <= todayISO()) sForm.insertBefore(regFs, sForm.querySelector("h2").nextSibling);
 
-    actions["tick-all"] = function () { $main.querySelectorAll('[name="present"]').forEach(function (c) { c.checked = true; }); };
-    actions["tick-none"] = function () { $main.querySelectorAll('[name="present"]').forEach(function (c) { c.checked = false; }); };
+    function regRefresh() {
+      var all = $main.querySelectorAll('[name="present"]'), on = 0;
+      all.forEach(function (c) { c.closest(".reg-tile") && c.closest(".reg-tile").classList.toggle("is-on", c.checked); if (c.checked) on++; });
+      var n = document.getElementById("reg-count"); if (n) n.textContent = on + " of " + all.length + " present";
+    }
+    actions["tick-all"] = function () { $main.querySelectorAll('[name="present"]').forEach(function (c) { c.checked = true; }); regRefresh(); };
+    actions["tick-none"] = function () { $main.querySelectorAll('[name="present"]').forEach(function (c) { c.checked = false; }); regRefresh(); };
+    $main.querySelectorAll('[name="present"]').forEach(function (c) { c.addEventListener("change", regRefresh); });
+    var regSearch = document.getElementById("reg-search");
+    if (regSearch) regSearch.addEventListener("input", function () {
+      var q = regSearch.value.trim().toLowerCase();
+      $main.querySelectorAll(".reg-tile").forEach(function (t) { t.hidden = !!q && t.getAttribute("data-name").indexOf(q) === -1; });
+    });
     actions["delete-session"] = async function (el) {
       if (!confirm("Delete this session and its register? This can't be undone.")) return;
       await D.remove("sessions", el.getAttribute("data-id"));
@@ -2303,9 +2336,154 @@
     };
   }
 
+  /* Admin: sign-ups, replies, register and payments for one session, plus money. */
+  async function coachAdmin(params) {
+    var d = await load(["students", "profiles", "sessions", "attendance", "rsvps", "bookings"]);
+    var boys = sortBoys(d.students), parents = byId(d.profiles);
+    var dates = (P.dates || []).map(function (x) { return x.date; }).sort();
+    var next = upcomingDates(1)[0];
+    var date = dates.indexOf(params.date) !== -1 ? params.date : next ? next.date : dates[dates.length - 1];
+    var BLOCK = (P.prices && P.prices.monthPence) || 5000, SINGLE = (P.prices && P.prices.sessionPence) || 1500;
+    var bk = d.bookings || [];
+
+    function sessionFor(dt) { return d.sessions.find(function (x) { return x.date === dt; }) || null; }
+    function cameTo(b, dt) {
+      var se = sessionFor(dt); if (!se) return null;
+      var taken = se.register_taken || d.attendance.some(function (a) { return a.session_id === se.id; });
+      if (!taken) return null;
+      return d.attendance.some(function (a) { return a.session_id === se.id && a.student_id === b.id && a.present; });
+    }
+    function ticketOf(b) {
+      var mine = bk.filter(function (x) { return x.student_id === b.id; });
+      var blocks = {}; mine.forEach(function (x) { if (x.booking_type === "block") blocks[x.order_ref || "block"] = 1; });
+      var nBlock = Object.keys(blocks).length, nSingle = mine.filter(function (x) { return x.booking_type !== "block"; }).length;
+      return { nBlock: nBlock, nSingle: nSingle, pence: nBlock * BLOCK + nSingle * SINGLE,
+        label: nBlock ? "4-week block" + (nSingle ? " + " + nSingle + " single" : "") : nSingle ? nSingle + (nSingle === 1 ? " single session" : " single sessions") : "—" };
+    }
+    function stat(dt) {
+      var c = 0, a = 0, p = 0, taken = false, rev = 0;
+      boys.forEach(function (b) {
+        var r = rsvpOf(b, dt, d), came = cameTo(b, dt), pd = paidFor(b, dt, d);
+        if (r && r.going) c++;
+        if (came !== null) taken = true;
+        if (came) a++;
+        if (pd) { p++; rev += pd.booking_type === "block" ? BLOCK / 4 : SINGLE; }
+      });
+      return { confirmed: c, attended: a, paid: p, taken: taken, revenue: rev };
+    }
+
+    // one row per boy for the chosen session
+    var rows = boys.map(function (b) {
+      var r = rsvpOf(b, date, d), came = cameTo(b, date), pd = paidFor(b, date, d), t = ticketOf(b), par = parents[b.family_id] || {};
+      var going = r ? r.going : null;
+      var tags = ["all"];
+      if (going) tags.push("confirmed");
+      if (came) tags.push("came");
+      if (pd) tags.push("paid"); else tags.push("unpaid");
+      if (going && !pd) tags.push("gap", "conf-unpaid");
+      if (pd && !going) tags.push("gap", "paid-unconf");
+      if (came && !pd) tags.push("gap", "came-unpaid");
+      return { b: b, par: par, going: going, came: came, pd: pd, t: t, tags: tags };
+    });
+    var st = stat(date);
+    var list = function (tag) { return rows.filter(function (x) { return x.tags.indexOf(tag) !== -1; }); };
+    var yes = function (v, okText, noText) { return v === true ? badge(okText || "Yes", "ok") : v === false ? badge(noText || "No", "mute") : '<span class="muted">—</span>'; };
+    var totalPence = rows.reduce(function (n, x) { return n + x.t.pence; }, 0);
+    var nBlock = rows.reduce(function (n, x) { return n + x.t.nBlock; }, 0), nSingle = rows.reduce(function (n, x) { return n + x.t.nSingle; }, 0);
+    var owed = list("came-unpaid").length * SINGLE;
+
+    var gapCard = function (title, tag, kind) {
+      var g = list(tag);
+      return '<div class="card admin-gap"><div class="row row--between"><h3>' + esc(title) + "</h3>" + badge(String(g.length), g.length ? kind : "mute") + "</div>" +
+        (g.length ? '<p class="small">' + esc(g.map(function (x) { return fullName(x.b); }).join(", ")) + "</p>" : '<p class="small muted">None.</p>') + "</div>";
+    };
+
+    $main.innerHTML =
+      '<div class="page-head"><div><h1>Admin</h1><p class="sub">Sign-ups, replies, the register and payments, session by session.</p></div>' +
+        '<div class="row"><button class="btn" type="button" data-action="admin-export">' + icon("download") + "Export CSV</button></div></div>" +
+      '<div class="pill-row" role="tablist">' + dates.map(function (dt) {
+        return '<a class="pill' + (dt === date ? " is-on" : "") + '" href="#/admin?date=' + dt + '">' + esc(fmtDate(dt).replace(/ \d{4}$/, "")) + "</a>";
+      }).join("") + "</div>" +
+      '<div class="grid admin-stats">' +
+        '<div class="card stat"><div class="stat__num">' + boys.length + '</div><div class="stat__label">On the portal</div></div>' +
+        '<div class="card stat"><div class="stat__num">' + st.confirmed + '</div><div class="stat__label">Confirmed coming</div></div>' +
+        '<div class="card stat"><div class="stat__num">' + (st.taken ? st.attended : "—") + '</div><div class="stat__label">' + (st.taken ? "Came (register)" : "Register not taken") + "</div></div>" +
+        '<div class="card stat"><div class="stat__num">' + st.paid + '</div><div class="stat__label">Paid for this session</div></div>' +
+        '<div class="card stat"><div class="stat__num">' + money(st.revenue) + '</div><div class="stat__label">This session\'s income</div></div>' +
+        '<div class="card stat"><div class="stat__num">' + money(totalPence) + '</div><div class="stat__label">Total taken</div></div>' +
+      "</div>" +
+      '<h2 class="section-title">Needs attention · ' + esc(fmtDate(date, true)) + "</h2>" +
+      '<div class="grid grid-2 admin-gaps">' +
+        gapCard("Confirmed but not paid", "conf-unpaid", "warn") +
+        gapCard("Paid but not confirmed", "paid-unconf", "warn") +
+        (st.taken ? gapCard("Came but not paid", "came-unpaid", "bad") : "") +
+        (st.taken ? gapCard("Paid but didn't come", "paid", "mute").replace(/<p class="small">[\s\S]*?<\/p>/, function () {
+          var g = rows.filter(function (x) { return x.pd && !x.came; });
+          return g.length ? '<p class="small">' + esc(g.map(function (x) { return fullName(x.b); }).join(", ")) + "</p>" : '<p class="small muted">None.</p>';
+        }).replace(/>\d+<\/span><\/div>/, ">" + rows.filter(function (x) { return x.pd && !x.came; }).length + "</span></div>") : "") +
+      "</div>" +
+      '<h2 class="section-title">Every boy · ' + esc(fmtDate(date, true)) + "</h2>" +
+      '<div class="pill-row" id="admin-filters">' + [["all", "All"], ["confirmed", "Confirmed"], ["came", "Came"], ["paid", "Paid"], ["unpaid", "Not paid"], ["gap", "Mismatches"]].map(function (f, i) {
+        return '<button type="button" class="pill' + (i ? "" : " is-on") + '" data-action="admin-filter" data-tag="' + f[0] + '">' + esc(f[1]) + " (" + list(f[0]).length + ")</button>";
+      }).join("") + "</div>" +
+      '<div class="table-wrap"><table class="admin-table"><thead><tr><th>Boy</th><th>Year</th><th>Parent</th><th>Confirmed</th><th>Came</th><th>Paid (this session)</th><th>Ticket</th><th class="num">Finance</th></tr></thead><tbody>' +
+        rows.map(function (x) {
+          return '<tr data-tags="' + x.tags.join(" ") + '"' + (x.tags.indexOf("gap") !== -1 ? ' class="is-gap"' : "") + ">" +
+            "<td><strong>" + esc(fullName(x.b)) + "</strong></td>" +
+            "<td>" + esc(x.b.year_group) + "</td>" +
+            '<td>' + esc(x.par.parent_name || "—") + '<br><span class="small muted">' + esc(x.par.phone || "") + "</span></td>" +
+            "<td>" + yes(x.going, "Coming", "Not coming") + "</td>" +
+            "<td>" + (st.taken ? yes(!!x.came, "Came", "Absent") : '<span class="muted">—</span>') + "</td>" +
+            "<td>" + (x.pd ? badge(x.pd.booking_type === "block" ? "Paid · block" : "Paid · single", "ok") : badge("Not paid", "warn")) + "</td>" +
+            '<td class="small">' + esc(x.t.label) + "</td>" +
+            '<td class="num">' + (x.t.pence ? money(x.t.pence) : '<span class="muted">£0</span>') + "</td>" +
+          "</tr>";
+        }).join("") +
+      '</tbody><tfoot><tr><td colspan="7"><strong>Total</strong> <span class="small muted">' + nBlock + " block × " + money(BLOCK) + " + " + nSingle + " single × " + money(SINGLE) + '</span></td><td class="num"><strong>' + money(totalPence) + "</strong></td></tr></tfoot></table></div>" +
+      '<div class="grid grid-2" style="margin-top:1.5rem;align-items:start">' +
+        '<div class="card"><h2>Finance</h2><table class="admin-fin"><tbody>' +
+          "<tr><td>4-week blocks</td><td>" + nBlock + " × " + money(BLOCK) + '</td><td class="num">' + money(nBlock * BLOCK) + "</td></tr>" +
+          "<tr><td>Single sessions</td><td>" + nSingle + " × " + money(SINGLE) + '</td><td class="num">' + money(nSingle * SINGLE) + "</td></tr>" +
+          '<tr class="admin-fin__total"><td>Total taken</td><td></td><td class="num">' + money(totalPence) + "</td></tr>" +
+          (owed ? '<tr><td>Came without paying (' + esc(fmtDate(date)) + ")</td><td>" + list("came-unpaid").length + " × " + money(SINGLE) + '</td><td class="num warn-ink">' + money(owed) + "</td></tr>" : "") +
+        "</tbody></table>" +
+        '<p class="small muted" style="margin:.6rem 0 0">From payments recorded on the portal (Hujjat booking sheet). Boys who paid but haven\'t registered on the portal aren\'t counted. Session income counts a block as ' + money(BLOCK / 4) + " a session.</p></div>" +
+        '<div class="card"><h2>All sessions</h2><div class="table-wrap"><table class="admin-fin"><thead><tr><th>Date</th><th class="num">Confirmed</th><th class="num">Came</th><th class="num">Paid</th><th class="num">Income</th></tr></thead><tbody>' +
+          dates.map(function (dt) {
+            var x = stat(dt);
+            return "<tr" + (dt === date ? ' class="is-current"' : "") + '><td><a href="#/admin?date=' + dt + '">' + esc(fmtDate(dt)) + '</a></td><td class="num">' + x.confirmed + '</td><td class="num">' + (x.taken ? x.attended : "—") + '</td><td class="num">' + x.paid + '</td><td class="num">' + money(x.revenue) + "</td></tr>";
+          }).join("") +
+        "</tbody></table></div></div>" +
+      "</div>";
+
+    actions["admin-filter"] = function (el) {
+      var tag = el.getAttribute("data-tag");
+      $main.querySelectorAll("#admin-filters .pill").forEach(function (b) { b.classList.toggle("is-on", b === el); });
+      $main.querySelectorAll(".admin-table tbody tr").forEach(function (tr) { tr.hidden = tr.getAttribute("data-tags").split(" ").indexOf(tag) === -1; });
+    };
+    actions["admin-export"] = function () {
+      var head = ["Boy", "Year", "Parent", "Parent phone", "Parent email", "Confirmed " + date, "Came " + date, "Paid " + date, "Ticket", "Total paid (£)"];
+      var lines = [head].concat(rows.map(function (x) {
+        return [fullName(x.b), x.b.year_group, x.par.parent_name, x.par.phone, x.par.email,
+          x.going === true ? "yes" : x.going === false ? "no" : "", st.taken ? (x.came ? "yes" : "no") : "", x.pd ? "yes" : "no", x.t.label === "—" ? "" : x.t.label, (x.t.pence / 100).toFixed(2)];
+      })).map(function (r) {
+        return r.map(function (v) {
+          var c = String(v == null ? "" : v);
+          if (/^[=+\-@]/.test(c)) c = "'" + c;
+          return '"' + c.replace(/"/g, '""') + '"';
+        }).join(",");
+      }).join("\r\n");
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([lines], { type: "text/csv" }));
+      a.download = "dhulfiqar-admin-" + date + ".csv";
+      document.body.appendChild(a); a.click(); a.remove();
+    };
+  }
+
   COACH_VIEWS = {
     home: coachHome, sessions: coachSessions, viewas: coachViewAs,
     feedback: coachFeedback, members: coachMembers, account: viewAccount, confirmation: viewConfirmation,
+    admin: coachAdmin,
   };
 
   /* ======================================================================
