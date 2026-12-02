@@ -2034,8 +2034,12 @@
         '<label class="field"><span>What we did (the recap, after the session)</span><textarea name="recap" rows="6" placeholder="A few sentences parents and boys can read afterwards.">' + esc(s.recap) + "</textarea></label>" +
         '<label class="field"><span>Key takeaways</span><textarea name="takeaways" rows="3" placeholder="One per line">' + esc((s.takeaways || []).join("\n")) + "</textarea></label>" +
         "<fieldset id=\"reg-fieldset\"><legend>Register</legend>" +
-          (boys.length ? registerTiles(s.date, present) : '<p class="muted small">No boys registered yet.</p>') +
-          '<label class="check"><input type="checkbox" name="register_taken"' + (s.register_taken ? " checked" : "") + "> I've taken the register.</label>" +
+          (editing && editing.register_taken
+            ? '<p class="small" style="margin:0 0 .6rem">' + badge("Register taken", "ok") + " " + Object.keys(present).length + " present</p>"
+            : '<p class="small soft" style="margin:0 0 .6rem">Not taken yet.</p>') +
+          '<a class="btn btn--sm' + (editing && editing.register_taken ? "" : " btn--primary") + '" href="#/sessions?register=' + esc(s.date) + '">' + icon("check") +
+            (editing && editing.register_taken ? "Change register" : "Take register") + "</a>" +
+          '<p class="small muted" style="margin:.5rem 0 0">Save any changes here first: the register opens on its own page.</p>' +
         "</fieldset>" +
         '<label class="check"><input type="checkbox" name="published"' + (s.published ? " checked" : "") + "> Show to families (hidden sessions are only visible to coaches)</label>" +
         '<div class="row"><button class="btn btn--primary" type="submit">Save</button><a class="btn btn--ghost" href="#/sessions">Cancel</a></div>' +
@@ -2178,29 +2182,18 @@
     };
 
     onSubmit(document.getElementById("session-form"), async function (f) {
-      var ticked = f.present || [];
+      // plan and recap only: the register is taken and confirmed on its own page (#/sessions?register=date)
       var row = {
         date: f.date, location: f.location, title: f.title, pillars: s.pillars || [], recap: f.recap,
         takeaways: f.takeaways.split("\n").map(function (t) { return t.trim(); }).filter(Boolean),
         timetable: parseTimetable(f.timetable),
         bring: f.bring.split("\n").map(function (t) { return t.trim(); }).filter(Boolean),
-        register_taken: f.register_taken || ticked.length > 0,
+        register_taken: editing ? !!editing.register_taken : false,
         published: f.published,
       };
-      var saved = editing ? await D.update("sessions", editing.id, row)
-                          : await D.insert("sessions", Object.assign({ created_by: state.me.user.id }, row));
-      if (!row.register_taken) {
-        toast(row.published ? "Plan saved. Families can see it." : "Plan saved.");
-        return go("#/sessions");
-      }
-      // Write a row for everyone ticked, and for anyone who already had one (so un-ticking sticks).
-      var had = {};
-      d.attendance.forEach(function (a) { if (a.session_id === saved.id) had[a.student_id] = true; });
-      var rows = boys.filter(function (b) { return ticked.indexOf(b.id) !== -1 || had[b.id]; }).map(function (b) {
-        return { session_id: saved.id, student_id: b.id, present: ticked.indexOf(b.id) !== -1 };
-      });
-      await D.upsertMany("attendance", rows, "session_id,student_id");
-      toast("Register saved.");
+      if (editing) await D.update("sessions", editing.id, row);
+      else await D.insert("sessions", Object.assign({ created_by: state.me.user.id }, row));
+      toast(row.published ? "Saved. Families can see it." : "Saved.");
       go("#/sessions");
     });
 
