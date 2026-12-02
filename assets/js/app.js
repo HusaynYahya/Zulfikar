@@ -1835,7 +1835,7 @@
     var month = thisMonth();
     var next = upcomingDates(1)[0];
     var nextPlan = next ? planFor(next.date, d.sessions) : null;
-    var flagged = d.attendance_reviews.filter(function (r) { return r.status === "disputed"; });
+    var flagged = [];   // parents no longer confirm the register, so nothing can be flagged
     var owing = d.students.map(function (b) { return payStatus(b.id, month, d); }).filter(function (s) { return s.owed > 0; });
     var toReview = d.submissions.filter(function (s) { return s.status === "submitted"; });
     var cutoff = new Date(Date.now() - 30 * 864e5).toISOString();
@@ -1949,7 +1949,7 @@
                 ' <span class="muted small">Y' + esc(b.year_group) + (r ? (r.going ? " · said coming" : " · said not coming" + (r.reason ? ": " + esc(r.reason) : "")) : "") + "</span></label>";
             }).join("") + "</div>"
             : '<p class="muted small">No boys registered yet.</p>') +
-          '<label class="check"><input type="checkbox" name="register_taken"' + (s.register_taken ? " checked" : "") + "> I've taken the register. Parents will be asked to confirm it, and attendance is charged from it.</label>" +
+          '<label class="check"><input type="checkbox" name="register_taken"' + (s.register_taken ? " checked" : "") + "> I've taken the register.</label>" +
         "</fieldset>" +
         '<label class="check"><input type="checkbox" name="published"' + (s.published ? " checked" : "") + "> Show to families (hidden sessions are only visible to coaches)</label>" +
         '<div class="row"><button class="btn btn--primary" type="submit">Save</button><a class="btn btn--ghost" href="#/sessions">Cancel</a></div>' +
@@ -2007,6 +2007,12 @@
       }).join("") + "</div>";
     }
 
+    // who was marked present (parents are no longer asked to confirm the register)
+    function attendedList(x) {
+      var here = boys.filter(function (b) { return d.attendance.some(function (a) { return a.session_id === x.id && a.student_id === b.id && a.present; }); });
+      return here.length ? '<details class="disclose" style="margin-top:.6rem"><summary>Who came (' + here.length + ')</summary><p class="small">' +
+        esc(here.map(fullName).join(", ")) + "</p></details>" : "";
+    }
     function sessionCard(x) {
       var past = isPast(x);
       var count = d.attendance.filter(function (a) { return a.session_id === x.id && a.present; }).length;
@@ -2020,7 +2026,7 @@
             ? (x.recap || (x.takeaways || []).length ? '<details class="disclose" style="margin-top:.6rem"><summary>Recap</summary><div><p class="recap__body small">' + esc(x.recap) + "</p>" +
                 ((x.takeaways || []).length ? '<ul class="takeaways small">' + x.takeaways.map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ul>" : "") + "</div></details>"
                 : '<p class="small muted" style="margin:.6rem 0 0">No recap written yet.</p>') +
-              (x.register_taken ? checkSummary(x, d, boys, params.open === x.id) : '<p class="small" style="margin:.6rem 0 0">' + badge("Register not taken", "warn") + "</p>") +
+              (x.register_taken ? attendedList(x) : '<p class="small" style="margin:.6rem 0 0">' + badge("Register not taken", "warn") + "</p>") +
               coachHwBlock(x)
             : ((x.timetable || []).length ? '<details class="disclose" style="margin-top:.6rem"><summary>Timetable and kit list</summary><div class="plan-grid">' +
                 "<div>" + timetableHtml(x.timetable) + "</div><div><ul class=\"takeaways small\">" + (x.bring || []).map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ul></div></div></details>" : "") +
@@ -2092,7 +2098,7 @@
         return { session_id: saved.id, student_id: b.id, present: ticked.indexOf(b.id) !== -1 };
       });
       await D.upsertMany("attendance", rows, "session_id,student_id");
-      toast("Saved. Parents will be asked to confirm the register.");
+      toast("Register saved.");
       go("#/sessions");
     });
 
