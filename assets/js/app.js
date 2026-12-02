@@ -1912,7 +1912,12 @@
     s.register_taken = editing ? !!editing.register_taken : s.date <= todayISO();
     // Tick from the register if there is one; for a new session, from who said they're coming.
     var present = {};
-    if (editing) d.attendance.forEach(function (a) { if (a.session_id === editing.id && a.present) present[a.student_id] = true; });
+    if (editing) {
+      d.attendance.forEach(function (a) { if (a.session_id === editing.id && a.present) present[a.student_id] = true; });
+      // register never taken for this session: start from who said they were coming
+      if (!editing.register_taken && !d.attendance.some(function (a) { return a.session_id === editing.id; }))
+        boys.forEach(function (b) { var r = rsvpOf(b, editing.date, d); if (r && r.going) present[b.id] = true; });
+    }
     else if (s.register_taken) boys.forEach(function (b) { var r = rsvpOf(b, s.date, d); if (r && r.going) present[b.id] = true; });
     var next = upcomingDates(1)[0];
     var nextPlan = next ? planFor(next.date, d.sessions) : null;
@@ -2028,6 +2033,22 @@
     var students = byId(d.students);
     var upcoming = d.sessions.filter(function (x) { return !isPast(x); }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
     var past = d.sessions.filter(isPast);
+    // programme dates that have gone by without a saved session still belong under past sessions
+    var saved = {}, stillAhead = {};
+    d.sessions.forEach(function (x) { saved[x.date] = 1; });
+    upcomingDates(50).forEach(function (u) { stillAhead[u.date] = 1; });
+    var missed = (P.dates || []).map(function (x) { return x.date; }).filter(function (dt) { return !saved[dt] && !stillAhead[dt]; });
+    function missedCard(dt) {
+      return '<article class="card">' +
+        '<div class="row row--between"><div class="card__meta" style="margin:0"><span>' + esc(fmtDate(dt, true)) + "</span></div>" + badge("Not saved yet", "warn") + "</div>" +
+        '<h3 style="margin:.5rem 0">' + esc(P.initiative || "Session") + "</h3>" +
+        '<p class="small" style="margin:.4rem 0 0">' + badge("Register not taken", "warn") + "</p>" +
+        '<div class="row" style="margin-top:.8rem"><a class="btn btn--sm btn--primary" href="#/sessions?new=1&date=' + esc(dt) + '">Take the register and write it up</a></div>' +
+      "</article>";
+    }
+    var pastItems = past.map(function (x) { return { date: x.date, html: sessionCard(x) }; })
+      .concat(missed.map(function (dt) { return { date: dt, html: missedCard(dt) }; }))
+      .sort(function (a, b) { return a.date < b.date ? 1 : -1; });
 
     $main.innerHTML =
       '<div class="page-head"><div><h1>Sessions</h1><p class="sub">Plan each evening, then write it up and take the register.</p></div>' +
@@ -2036,7 +2057,7 @@
       (showHwEditor ? hwEditor : editor) +
       (upcoming.length ? '<h2 class="section-title" style="margin-top:0">Coming up</h2><div class="stack">' + upcoming.map(sessionCard).join("") + "</div>" : "") +
       '<h2 class="section-title">Past sessions</h2>' +
-      (past.length ? '<div class="stack">' + past.map(sessionCard).join("") + "</div>" : '<div class="empty">No sessions yet.</div>');
+      (pastItems.length ? '<div class="stack">' + pastItems.map(function (x) { return x.html; }).join("") + "</div>" : '<div class="empty">No sessions yet.</div>');
     bindResolveForms("#/sessions");
 
     actions["tick-all"] = function () { $main.querySelectorAll('[name="present"]').forEach(function (c) { c.checked = true; }); };
